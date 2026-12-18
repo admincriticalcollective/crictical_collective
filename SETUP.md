@@ -15,9 +15,18 @@ Vercel. You need Node.js 18+, a Framer project/API key, an unmanaged collection 
 project ID, dataset, Viewer token, and webhook secret.
 
 For Authors, create a second ordinary CMS collection named `Authors`, set
-`FRAMER_AUTHORS_COLLECTION_ID` to its ID, and run `npm run framer:configure:authors`. Use the same
-Sanity webhook with projection `{ "_id": _id, "_type": _type }` and filter:
-`_type in ["article", "author"]`.
+`FRAMER_AUTHORS_COLLECTION_ID` to its ID, and run `npm run framer:configure:authors`. For Artists,
+set `FRAMER_ARTISTS_COLLECTION_ID` to `WcR_FArvY` and run `npm run framer:configure:artists`.
+Then run `npm run framer:configure` to add the Article collection's multi-reference `Artist References` field
+pointing to the Artist collection. Use one Sanity webhook with projection
+`{ "_id": _id, "_type": _type }` and filter:
+`_type in ["article", "author", "artist", "curator", "photographer"]`.
+
+For Curators and Photographers, use the existing unmanaged collections with IDs
+`e3qkRfbAx` and `L8WFp71qE`, respectively. Set `FRAMER_CURATORS_COLLECTION_ID` and
+`FRAMER_PHOTOGRAPHERS_COLLECTION_ID`, then run `npm run framer:configure:curators` and
+`npm run framer:configure:photographers`. Curator references resolve to the Authors and Artists
+collections; each Photographer's required profile article resolves to the Articles collection.
 
 To backfill the direct unmanaged collections after a bulk Sanity import, pull the Vercel production
 env vars into a separate ignored file (preserving any existing `.env.local`) and run:
@@ -25,13 +34,14 @@ env vars into a separate ignored file (preserving any existing `.env.local`) and
 ```powershell
 vercel env pull .env.sync.local --environment=production
 $env:SYNC_ENV_FILE = '.env.sync.local'
-npm run framer:sync:all -- --dry-run
+node scripts/syncFramerAll.js --dry-run
 npm run framer:sync:all
 ```
 
 The dry run reports Sanity counts and planned stale-item cleanup without writing to Framer. Review
-the counts before running the live command. The live run upserts in batches by Sanity ID and prunes
-only existing Framer items that carry a Sanity ID but no longer exist in Sanity. It preserves
+the counts before running the live command. The live run upserts articles, authors, artists,
+curators, and photographers in batches by Sanity ID, resolves CMS references to Framer item IDs, and prunes only
+existing Framer items that carry a Sanity ID but no longer exist in Sanity. It preserves
 manually created Framer items without a Sanity ID. Run this from the service project root; it is
 separate from `npm run sync:all`, which writes to Airtable.
 
@@ -221,9 +231,10 @@ This makes "Publish in Sanity → appears in Framer" automatic. Skip if you're h
    Your webhook endpoint is that URL + **`/api/sync`**.
 
 ### 7b. Add the env vars in Vercel
-- Vercel dashboard → your project → **Settings → Environment Variables** → add the **same**
-  values from your `.env` (all 7). Or via CLI: `vercel env add SANITY_PROJECT_ID` … then
-  `vercel --prod` again so they take effect.
+- Vercel dashboard → your project → **Settings → Environment Variables** → add the values from
+   your `.env`, including `FRAMER_ARTISTS_COLLECTION_ID=WcR_FArvY`,
+   `FRAMER_CURATORS_COLLECTION_ID=e3qkRfbAx`, and
+   `FRAMER_PHOTOGRAPHERS_COLLECTION_ID=L8WFp71qE`. Then redeploy with `vercel --prod`.
 
 ### 7c. Register the webhook in Sanity
 1. **https://manage.sanity.io** → project → **API** → **Webhooks** → **Create Webhook**.
@@ -231,8 +242,8 @@ This makes "Publish in Sanity → appears in Framer" automatic. Skip if you're h
    - **Name:** `cc-sync`
    - **URL:** `https://<your-app>.vercel.app/api/sync`
    - **Trigger on:** ✅ Create ✅ Update ✅ Delete
-   - **Filter:** `_type == "article"`
-   - **Projection:** `{ "_id": _id }`
+   - **Filter:** `_type in ["article", "author", "artist", "curator", "photographer"]`
+   - **Projection:** `{ "_id": _id, "_type": _type }`
    - **HTTP method:** POST
    - **Secret:** paste the **same** `SANITY_WEBHOOK_SECRET` from your `.env`
 3. Save.
@@ -240,9 +251,8 @@ This makes "Publish in Sanity → appears in Framer" automatic. Skip if you're h
 ### 7d. Test it
 - Edit any article in Sanity → **Publish**. Within a moment:
   - Vercel **Logs** (dashboard → your project → Logs) show `action: upserted`.
-  - The Airtable row updates.
-  - Framer picks it up on its next sync.
-- Delete an article in Sanity → the row's **Status** becomes `archived`.
+   - The corresponding Article, Author, Artist, Curator, or Photographer item updates in Framer CMS.
+- Delete a synced Sanity document → its Framer item is removed.
 
 ---
 

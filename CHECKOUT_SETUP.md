@@ -134,17 +134,17 @@ hosted checkout rather than embedding a checkout modal.
 6. In Chargebee, verify the customer ID is exactly the Memberstack member ID
    (`mem_...`), the subscription contains `cc-premium-INR-yearly`, its status
    is active, the invoice is paid, and there are no outstanding dues.
-7. Open the same Premium article while signed in as that member. Its API should
-   now return 200. Newly created subscriptions may take a short time to appear
+7. Open an article while signed in as that member. Its API should now return 200.
+   Newly created subscriptions may take a short time to appear
    in Chargebee's list index; retry the article request before treating this
    as a failed purchase. Do not pay again to fix an access delay.
-8. Sign out. Premium must return 401 and free articles must remain public (200).
-9. Sign in as a different unpaid member. Premium must return 403.
+8. Sign out. Every article must return 401.
+9. Sign in as a different unpaid member. Every article must return 403.
 10. Repeat with USD using a fresh test member and the `withSubscribeUSD` override.
 
 If the article-body UI is not wired yet, run this in Developer Tools on the
 published Framer page to test the API directly. Set the backend and an actual
-published Premium article slug. It logs only status/error, not tokens or bodies.
+published article slug. It logs only status/error, not tokens or bodies.
 
 ```javascript
 const backend = 'https://YOUR-BACKEND.vercel.app'

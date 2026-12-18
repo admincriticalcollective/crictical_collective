@@ -2,8 +2,8 @@
 // Sanity fires on create/update/delete of an article -> we re-fetch by _id and
 // upsert/remove the matching Framer CMS item. Signature-verified and idempotent.
 import {isValidSignature, SIGNATURE_HEADER_NAME} from '@sanity/webhook'
-import {fetchArticleById, fetchAuthorById} from '../lib/sanity.js'
-import {removeFramerArticle, removeFramerAuthor, upsertFramerArticle, upsertFramerAuthor} from '../lib/framer.js'
+import {fetchArticleById, fetchArtistById, fetchAuthorById, fetchCuratorById, fetchPhotographerById} from '../lib/sanity.js'
+import {isFramerBusyError, removeFramerArticle, removeFramerArtist, removeFramerAuthor, removeFramerCurator, removeFramerPhotographer, upsertFramerArticle, upsertFramerArtist, upsertFramerAuthor, upsertFramerCurator, upsertFramerPhotographer} from '../lib/framer.js'
 
 // We need the raw body to verify the signature, so disable Vercel's parser.
 export const config = {api: {bodyParser: false}}
@@ -35,24 +35,36 @@ export default async function handler(req, res) {
     return res.status(400).json({error: 'bad payload'})
   }
   if (!id) return res.status(400).json({error: 'missing _id'})
+  if (!['article', 'author', 'artist', 'curator', 'photographer'].includes(type)) {
+    return res.status(200).json({ok: true, id, action: 'skipped-unsupported-type'})
+  }
 
   try {
-    const isAuthor = type === 'author'
-    const doc = isAuthor ? await fetchAuthorById(id) : await fetchArticleById(id)
+    const handlers = {
+      article: [fetchArticleById, removeFramerArticle, upsertFramerArticle],
+      author: [fetchAuthorById, removeFramerAuthor, upsertFramerAuthor],
+      artist: [fetchArtistById, removeFramerArtist, upsertFramerArtist],
+      curator: [fetchCuratorById, removeFramerCurator, upsertFramerCurator],
+      photographer: [fetchPhotographerById, removeFramerPhotographer, upsertFramerPhotographer],
+    }
+    const [fetchDocument, removeDocument, upsertDocument] = handlers[type]
+    const doc = await fetchDocument(id)
     if (!doc) {
-      if (isAuthor) await removeFramerAuthor(id)
-      else await removeFramerArticle(id)
+      await removeDocument(id)
       return res.status(200).json({ok: true, id, action: 'removed'})
     }
-    if (isAuthor ? !doc.slug || !doc.name : !doc.slug || !doc.title) {
+    if (!doc.slug || (type === 'article' ? !doc.title : !doc.name)) {
       console.warn('skip incomplete', id, type)
       return res.status(200).json({ok: true, id, action: 'skipped-incomplete'})
     }
-    if (isAuthor) await upsertFramerAuthor(doc)
-    else await upsertFramerArticle(doc)
+    await upsertDocument(doc)
     return res.status(200).json({ok: true, id, action: 'upserted'})
   } catch (e) {
     console.error('sync error', id, e.message)
+    if (isFramerBusyError(e)) {
+      res.setHeader('Retry-After', '30')
+      return res.status(503).json({error: 'Framer temporarily unavailable', id})
+    }
     return res.status(500).json({error: 'sync failed', id})
   }
 }

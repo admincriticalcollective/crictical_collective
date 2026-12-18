@@ -6,6 +6,9 @@ import {dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url))
+const projectDirectory = resolve(scriptDirectory, '..')
+const configuredEnvFile = process.env.SYNC_ENV_FILE
+if (configuredEnvFile) dotenv.config({path: resolve(projectDirectory, configuredEnvFile)})
 const localEnv = resolve(scriptDirectory, '../.env')
 const parentEnv = resolve(scriptDirectory, '../../.env')
 dotenv.config({path: existsSync(localEnv) ? localEnv : parentEnv})

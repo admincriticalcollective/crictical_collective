@@ -1,20 +1,22 @@
-# Free and Premium article access
+# Paid article access
 
 ## Implemented
 
-`GET /api/article?slug=<article-slug>` returns the article body as Portable Text.
-Free articles are public and need no login or Authorization header. Only Premium
-requests need `Authorization: Bearer <Memberstack member JWT>` and eligible billing.
-Free requests skip authentication and billing, even if an expired token is supplied.
+`GET /api/article?slug=<article-slug>` returns a published article body as Portable
+Text only when the caller has a valid Memberstack session and an eligible paid
+subscription. This applies to every article, regardless of its Sanity `accessTier`
+label. The backend checks the verified member ID against the configured HDFC or
+Chargebee entitlement provider.
 
-| Reader | Free article | Premium article |
-| --- | --- | --- |
-| Signed out | 200 | 401 |
-| Signed in without eligible billing | 200 | 403 |
-| Signed in with eligible Premium billing | 200 | 200 |
+| Reader | Any article |
+| --- | --- |
+| Signed out | 401 |
+| Signed in without eligible paid subscription | 403 |
+| Signed in with eligible paid subscription | 200 |
 
-An unknown or missing tier denies access. Drafts and release-version documents
-are excluded. Essays stored as article documents use the same endpoint.
+The article tier is metadata and does not grant public access. Drafts and
+release-version documents are excluded. Essays stored as article documents use
+the same endpoint.
 Newsletters are not implemented; they need their own schema and content endpoint.
 
 This changes the attached backend copy only. It does not change the running
@@ -89,36 +91,29 @@ Add these server-side variables in the Vercel project's environment settings:
 | `MEMBERSTACK_APP_ID` | Your Memberstack app ID |
 | `MEMBERSTACK_SECRET_KEY` | Test secret key for testing, live key for production |
 | `ALLOWED_ORIGINS` | Exact published Framer/custom-domain origins, comma separated |
-| `SANITY_FREE_TIER` | Confirmed stored free value, provisionally `free` |
-| `SANITY_PREMIUM_TIER` | Confirmed stored premium value, provisionally `plan-3` |
 
 An origin includes the scheme and hostname, with no path or trailing slash.
 Do not use `*`. Include the actual published staging origin for browser testing.
 Keep the existing sync environment variables unchanged. Redeploy using the
 project's existing deployment workflow after adding the new code and variables.
 
-Leave all three `CHARGEBEE_*` variables blank until billing is ready. Free
-articles will work for everyone; Premium articles will return 401 when signed out
-or 403 for authenticated members without eligible billing.
-Partial billing configuration or a billing outage returns 503 for Premium, never
-full content. Free reads do not depend on Memberstack or Chargebee.
+Configure the selected entitlement provider before deployment. With HDFC access
+enabled, every article request checks HDFC-backed entitlement; otherwise it checks
+Chargebee. A missing or partial provider configuration, or a billing outage,
+returns 503 and never returns the article body.
 
 ## 4. Framer integration contract
 
-Keep metadata and teasers in Framer CMS. Fetch free article bodies without waiting
-for Memberstack initialization or requiring sign-in:
-
-```http
-GET /api/article?slug=example-free-article
-```
-
-For Premium content, use the current Memberstack member token, not the member ID
-or email. The authenticated request must look like:
+Keep metadata and teasers in Framer CMS. Article bodies require the current
+Memberstack member token on every request:
 
 ```http
 GET /api/article?slug=example-article
 Authorization: Bearer <current-member-jwt>
 ```
+
+Use the token, not the member ID or email. A valid login alone is insufficient;
+the backend must also confirm the member's paid subscription.
 
 The response is:
 
@@ -137,24 +132,20 @@ The response is:
 Use `URLSearchParams` to encode the actual CMS slug. Render `body` with a Portable
 Text renderer, not raw HTML. Image blocks include a resolved `url` when present.
 Do not store returned bodies in Framer CMS, localStorage, or a service-worker
-cache. Clear displayed Premium bodies on logout or account change and abort pending
-Premium requests so an old response cannot repopulate them. Free articles can
-remain visible after logout. No Framer component has been
-changed in this delivery; the article-body component is needed for that step.
+cache. Clear displayed bodies on logout or account change and abort pending
+requests so an old response cannot repopulate them.
 
 | Response | Frontend behavior |
 | --- | --- |
 | 200 | Render the body |
 | 401 | Show sign-in |
-| 403 `premium_required` | Show Premium subscription prompt |
-| 403 `access_tier_not_supported` | Show unavailable content; fix editorial tier |
+| 403 `premium_required` | Show paid subscription prompt |
 | 404 | Show article not found |
 | 503 | Show temporary unavailability; do not use a public-body fallback |
 
 CORS restricts browser reads; it is not authentication. Requests without an Origin
-header are allowed for nonbrowser clients, with the same tier-based access rules.
-Every response remains marked no-store for browsers and CDNs, including free
-articles, to avoid retaining a public cached copy after a tier change to Premium.
+header are allowed for nonbrowser clients, with the same paid-access requirement.
+Every response remains marked no-store for browsers and CDNs.
 
 ## 5. Connect Chargebee later
 
@@ -202,11 +193,10 @@ Review provider rate limits and add edge rate limiting before high-volume launch
 `npm test` uses local RSA-signed tokens and mocked provider responses. It does not
 use `.env.local` or real member/payment data. Test the deployed integration too:
 
-1. Anonymous requests receive free bodies (200) but not Premium bodies (401).
-2. A signed-in free member receives a free body but not a Premium body.
-3. Wrong-app, expired, or tampered member tokens return 401 for Premium content.
-  Free articles remain readable regardless of the supplied token.
-4. After Chargebee setup, a matching eligible subscription can read both tiers.
+1. Anonymous requests receive 401 for both `free` and Premium-labeled articles.
+2. A signed-in member without eligible billing receives 403 for every article.
+3. Wrong-app, expired, or tampered member tokens return 401 for every article.
+4. An eligible paid subscription can read articles regardless of their tier label.
 5. Immediate cancellation removes Premium access; end-of-term cancellation keeps
    access only until the term boundary. Unpaid, paused, and expired states deny.
 6. Request a known body directly from Sanity without a token and verify it is absent.

@@ -34,6 +34,20 @@ test('valid signed token and existing member return identity only', async () => 
   assert.deepEqual(await authenticator()(await token()), {id: 'mem_test'})
 })
 
+test('verified Memberstack contact fields are returned when present', async () => {
+  const auth = authenticator({fetchImpl: async () => ({
+    ok: true,
+    json: async () => ({data: {
+      id: 'mem_test',
+      auth: {email: 'reader@example.test'},
+      customFields: {phone: '9876543210'},
+    }}),
+  })})
+  assert.deepEqual(await auth(await token()), {
+    id: 'mem_test', email: 'reader@example.test', phone: '9876543210',
+  })
+})
+
 for (const [name, claims] of [
   ['wrong audience', {aud: 'app_other'}],
   ['wrong issuer', {iss: 'https://attacker.example'}],

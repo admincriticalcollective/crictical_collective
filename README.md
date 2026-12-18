@@ -10,6 +10,18 @@ Authors are supported through a second unmanaged Framer collection. Create that 
 after the code is deployed locally, then set `FRAMER_AUTHORS_COLLECTION_ID` and run
 `npm run framer:configure:authors`.
 
+Artists are supported through a third unmanaged collection. Set
+`FRAMER_ARTISTS_COLLECTION_ID=WcR_FArvY` and run `npm run framer:configure:artists`. Then run
+`npm run framer:configure` to add the Article collection's multi-reference `Artist References` field targeting
+that collection. Full sync writes Artists before Articles so those references resolve to Framer
+item IDs.
+
+Curators and Photographers use separate unmanaged collections. Set
+`FRAMER_CURATORS_COLLECTION_ID` and `FRAMER_PHOTOGRAPHERS_COLLECTION_ID`, then run
+`npm run framer:configure:curators` and `npm run framer:configure:photographers`. Curator profile
+references target Authors and Artists; Photographer profile articles target Articles. Full sync
+orders these dependencies before the referencing records.
+
 After the plugin has created the collection, configure `FRAMER_PROJECT_URL`, `FRAMER_API_KEY`, and
 `FRAMER_COLLECTION_ID` in Vercel alongside the Sanity variables. The webhook handles article
 publish/update/delete events and never syncs the gated `body`.
@@ -36,12 +48,13 @@ Sanity  --(webhook / full sync)-->  cc-sync  --(upsert)-->  Airtable  --(Framer 
 
 Two entry points:
 - `syncAll.js` — one-shot **full re-sync** of every published article.
-- `api/sync.js` — **incremental** webhook (Vercel) that syncs one article on publish/delete.
+- `api/sync.js` — **incremental** webhook (Vercel) that syncs articles, authors, artists, curators,
+  and photographers.
 
 For the direct unmanaged Framer collections, use `npm run framer:sync:all`. It fetches all
-non-draft articles and authors from Sanity, upserts them by Sanity ID in batches, and removes stale
+non-draft articles, authors, artists, curators, and photographers from Sanity, upserts them by Sanity ID in batches, and removes stale
 items previously owned by this sync. Preview counts without writes using
-`npm run framer:sync:all -- --dry-run`. The command uses 25-item writes and reconnects every 100
+`node scripts/syncFramerAll.js --dry-run`. The command uses 25-item writes and reconnects every 100
 items by default; adjust with `--batch-size` and `--session-size` if needed. This is a local CLI
 task, not a webhook route; it reads credentials from `.env.local` or `.env` in this project. Keep
 the incremental webhook enabled for normal publish/update/delete events after the full sync finishes.
@@ -118,8 +131,8 @@ table → **map each column** to a CMS field → enable sync. Your articles now 
 2. **Add the Sanity webhook:** `manage.sanity.io → API → Webhooks → Create`:
    - **URL:** the Vercel endpoint above
    - **Trigger on:** Create, Update, Delete
-   - **Filter:** `_type == "article"`
-   - **Projection:** `{ "_id": _id }`
+   - **Filter:** `_type in ["article", "author", "artist", "curator", "photographer"]`
+   - **Projection:** `{ "_id": _id, "_type": _type }`
    - **HTTP method:** POST
    - **Secret:** the same value as `SANITY_WEBHOOK_SECRET`
 3. **Test:** edit an article in Sanity → Publish → within a moment the Vercel log shows

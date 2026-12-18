@@ -35,9 +35,12 @@ async function request({dependencies = {}, headers = {}, query, method = 'GET'} 
   return response
 }
 
-test('signed-in member receives only whitelisted free article fields', async () => {
+test('paid member receives only whitelisted article fields', async () => {
   const response = await request({dependencies: {
-    hasPremiumAccess: async () => { throw new Error('free must not check billing') },
+    hasPremiumAccess: async memberId => {
+      assert.equal(memberId, 'mem_verified')
+      return true
+    },
   }})
   assert.equal(response.statusCode, 200)
   assert.equal(response.body.article.title, 'Example')
@@ -46,26 +49,22 @@ test('signed-in member receives only whitelisted free article fields', async () 
   assert.equal(response.headers['Access-Control-Allow-Origin'], origin)
 })
 
-for (const authorization of [undefined, 'Bearer expired-token', 'malformed']) {
-  test(`free article bypasses auth and billing with ${authorization ?? 'no token'}`, async () => {
-    let authenticated = false
-    let checkedBilling = false
-    const response = await request({headers: {authorization}, dependencies: {
-      authenticate: async () => { authenticated = true; throw new Error('auth unavailable') },
-      hasPremiumAccess: async () => { checkedBilling = true; throw new Error('billing unavailable') },
-    }})
-    assert.equal(response.statusCode, 200)
-    assert.ok(Array.isArray(response.body.article.body))
-    assert.equal(authenticated, false)
-    assert.equal(checkedBilling, false)
-  })
-}
+test('premium checker receives the Vercel client IP header', async () => {
+  const response = await request({headers: {'x-forwarded-for': '192.0.2.14'}, dependencies: {
+    hasPremiumAccess: async (memberId, clientIp) => {
+      assert.equal(memberId, 'mem_verified')
+      assert.equal(clientIp, '192.0.2.14')
+      return true
+    },
+  }})
+  assert.equal(response.statusCode, 200)
+})
 
-for (const authorization of [undefined, 'malformed']) {
-  test(`premium denies ${authorization ?? 'no token'} without checking billing`, async () => {
+for (const accessTier of ['free', 'plan-3', 'member-only', undefined]) {
+  test(`paid subscription is required for ${accessTier ?? 'untiered'} article`, async () => {
     let checkedBilling = false
-    const response = await request({headers: {authorization}, dependencies: {
-      fetchArticle: async () => ({accessTier: 'plan-3', body: 'protected text'}),
+    const response = await request({headers: {authorization: undefined}, dependencies: {
+      fetchArticle: async () => ({accessTier, body: 'protected text'}),
       hasPremiumAccess: async () => { checkedBilling = true; return true },
     }})
     assert.equal(response.statusCode, 401)
@@ -74,28 +73,28 @@ for (const authorization of [undefined, 'malformed']) {
   })
 }
 
-test('invalid session cannot receive premium content', async () => {
+test('invalid session cannot receive article content', async () => {
   const response = await request({dependencies: {
     authenticate: async () => null,
-    fetchArticle: async () => ({accessTier: 'plan-3', body: 'protected text'}),
+    fetchArticle: async () => ({accessTier: 'free', body: 'protected text'}),
   }})
   assert.equal(response.statusCode, 401)
   assert.deepEqual(response.body, {error: 'invalid_session'})
 })
 
-test('free member cannot read premium body', async () => {
+test('signed-in member without paid entitlement cannot read any article body', async () => {
   const response = await request({dependencies: {
-    fetchArticle: async () => ({accessTier: 'plan-3', body: 'protected text'}),
+    fetchArticle: async () => ({accessTier: 'free', body: 'protected text'}),
   }})
   assert.equal(response.statusCode, 403)
   assert.deepEqual(response.body, {error: 'premium_required'})
 })
 
-test('premium decision uses verified member ID, not request claims', async () => {
+test('entitlement decision uses verified member ID, not request claims', async () => {
   const response = await request({
     query: {slug: 'example', memberId: 'mem_attacker', premium: 'true'},
     dependencies: {
-      fetchArticle: async () => ({accessTier: 'plan-3', body: 'protected text'}),
+      fetchArticle: async () => ({accessTier: 'free', body: 'protected text'}),
       hasPremiumAccess: async memberId => {
         assert.equal(memberId, 'mem_verified')
         return true
@@ -106,23 +105,13 @@ test('premium decision uses verified member ID, not request claims', async () =>
   assert.equal(response.body.article.body, 'protected text')
 })
 
-for (const accessTier of [undefined, null, '', 'plan-1', 'Free', 'Plan 3 (everything)']) {
-  test(`unconfigured access tier ${JSON.stringify(accessTier)} denies even premium`, async () => {
-    const response = await request({dependencies: {
-      fetchArticle: async () => ({accessTier, body: 'protected text'}),
-      hasPremiumAccess: async () => true,
-    }})
-    assert.equal(response.statusCode, 403)
-    assert.equal(response.body.article, undefined)
-  })
-}
-
-test('exact alternate stored labels can be configured', async () => {
+test('paid subscriber can read articles regardless of access tier label', async () => {
   const response = await request({dependencies: {
-    freeTier: 'Free', premiumTier: 'Plan 3 (everything)',
-    fetchArticle: async () => ({accessTier: 'Free'}),
+    fetchArticle: async () => ({accessTier: 'Plan 3 (everything)', body: 'protected text'}),
+    hasPremiumAccess: async () => true,
   }})
   assert.equal(response.statusCode, 200)
+  assert.equal(response.body.article.body, 'protected text')
 })
 
 test('missing published article returns 404', async () => {
@@ -152,28 +141,23 @@ test('unapproved origin denied without reflecting it', async () => {
   assert.equal(response.headers['Access-Control-Allow-Origin'], undefined)
 })
 
-test('nonbrowser anonymous request can read free content', async () => {
+test('nonbrowser anonymous request cannot read article content', async () => {
   const response = await request({headers: {origin: undefined, authorization: undefined}})
-  assert.equal(response.statusCode, 200)
+  assert.equal(response.statusCode, 401)
 })
 
-test('anonymous request cannot override an unknown tier through query parameters', async () => {
+test('anonymous request cannot override access tier through query parameters', async () => {
   const response = await request({
     headers: {authorization: undefined},
     query: {slug: 'example', accessTier: 'free'},
     dependencies: {fetchArticle: async () => ({body: 'protected text'})},
   })
-  assert.equal(response.statusCode, 403)
-  assert.deepEqual(response.body, {error: 'access_tier_not_supported'})
+  assert.equal(response.statusCode, 401)
+  assert.deepEqual(response.body, {error: 'login_required'})
 })
 
 test('missing CORS configuration fails closed', async () => {
   const response = await request({dependencies: {allowedOrigins: []}})
-  assert.equal(response.statusCode, 503)
-})
-
-test('overlapping tiers fail closed', async () => {
-  const response = await request({dependencies: {freeTier: 'plan-3'}})
   assert.equal(response.statusCode, 503)
 })
 
@@ -189,7 +173,7 @@ for (const slug of ['', '  ', ['example'], 'x'.repeat(513)]) {
   })
 }
 
-test('Vercel entry point serves anonymous free content but denies premium', async () => {
+test('Vercel entry point denies anonymous requests for every article tier', async () => {
   process.env.SANITY_PROJECT_ID = 'testproject'
   process.env.SANITY_DATASET = 'testdataset'
   process.env.SANITY_API_READ_TOKEN = 'unit-test-placeholder'
@@ -207,13 +191,8 @@ test('Vercel entry point serves anonymous free content but denies premium', asyn
         json(body) { this.body = body; return this },
       }
       await handler({method: 'GET', headers: {origin}, query: {slug: 'example'}}, response)
-      if (accessTier === 'free') {
-        assert.equal(response.statusCode, 200)
-        assert.equal(response.body.article.body, 'article text')
-      } else {
-        assert.equal(response.statusCode, 401)
-        assert.deepEqual(response.body, {error: 'login_required'})
-      }
+      assert.equal(response.statusCode, 401)
+      assert.deepEqual(response.body, {error: 'login_required'})
     }
   } finally {
     sanity.withConfig = originalWithConfig
@@ -243,6 +222,9 @@ test('protected Sanity query binds slug and excludes drafts and releases; sync s
     }
     assert.equal(await fetchProtectedArticleBySlug(hostileSlug), null)
     assert.equal(/\bbody\b/.test(ARTICLE_PROJECTION), false)
+    assert.ok(ARTICLE_PROJECTION.includes('"title": pt::text(title)'))
+    assert.ok(ARTICLE_PROJECTION.includes('"teaser": pt::text(teaser)'))
+    assert.ok(ARTICLE_PROJECTION.includes('"artists": artists[]->{_id, name, "slug": slug.current}'))
   } finally {
     sanity.withConfig = originalWithConfig
   }
